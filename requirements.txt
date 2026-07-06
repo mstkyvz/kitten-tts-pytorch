@@ -1,0 +1,12 @@
+torch>=2.1
+transformers>=4.40
+numpy
+phonemizer
+espeakng-loader
+soundfile
+huggingface_hub
+# conversion / parity verification only:
+onnx
+onnxruntime
+# finetuning only:
+torchaudio

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.onnx
+*.pth
+*.wav
+WEIGHTS/
+ckpt*/
+.venv/
+venv/
+.DS_Store
