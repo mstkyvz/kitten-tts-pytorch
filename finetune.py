@@ -47,7 +47,8 @@ def main():
     ap.add_argument("--grad-accum", type=int, default=4)
     ap.add_argument("--save-every", type=int, default=500)
     ap.add_argument("--train-duration", action="store_true",
-                    help="also finetune the duration predictor (needs more data)")
+                    help="also finetune the duration predictor via a total-length "
+                         "calibration loss (speaking-rate adaptation; needs more data)")
     ap.add_argument("--freeze-model", action="store_true",
                     help="only optimize the style vector (fastest, tiny datasets)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -113,6 +114,13 @@ def main():
         audio, duration, pred_dur = model.train_forward(tokens, ref_s, target_frames=target_frames)
 
         loss = stft_loss(audio, wav_gt) + mel_loss(audio, wav_gt)
+        if args.train_duration:
+            # Reconstruction can't reach the duration path (the alignment is
+            # discrete), so give it an explicit signal: calibrate the predicted
+            # total length to the ground-truth clip length (speaking-rate
+            # adaptation). Per-token durations would need a forced aligner.
+            dur_loss = ((duration.sum() - target_frames) / target_frames) ** 2
+            loss = loss + dur_loss
         (loss / args.grad_accum).backward()
 
         if step % args.grad_accum == 0:
