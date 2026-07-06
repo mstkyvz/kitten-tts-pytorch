@@ -49,8 +49,13 @@ def main():
     ap.add_argument("--train-duration", action="store_true",
                     help="also finetune the duration predictor via a total-length "
                          "calibration loss (speaking-rate adaptation; needs more data)")
+    ap.add_argument("--scope", choices=["full", "conditioning", "style"], default="full",
+                    help="full: decoder+F0/N+text encoder (most capacity, can degrade the "
+                         "GAN-trained vocoder without an adversarial loss — use a low lr); "
+                         "conditioning: only AdaIN/style-conditioning params + F0/N branches "
+                         "(vocoder convs frozen, cannot collapse); style: only the style vector")
     ap.add_argument("--freeze-model", action="store_true",
-                    help="only optimize the style vector (fastest, tiny datasets)")
+                    help="alias for --scope style")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
@@ -59,6 +64,9 @@ def main():
     random.seed(args.seed)
     os.makedirs(args.out, exist_ok=True)
     device = torch.device(args.device)
+
+    if args.freeze_model:
+        args.scope = "style"
 
     # --- model ----------------------------------------------------------------
     model = KittenModel.from_pretrained(f"{args.weights}/kitten_tts_nano_v0_8.pth").to(device)
@@ -70,9 +78,22 @@ def main():
             for p in m.parameters():
                 p.requires_grad = False
         model.bert_encoder.requires_grad_(False)
-    if args.freeze_model:
+    if args.scope == "style":
         for p in model.parameters():
             p.requires_grad = False
+    elif args.scope == "conditioning":
+        # Freeze everything, then re-enable only style-conditioning parameters
+        # and the prosody (F0/energy) branches. The vocoder's conv stack stays
+        # frozen, so audio quality cannot collapse; timbre shifts via AdaIN.
+        for p in model.parameters():
+            p.requires_grad = False
+        for m in (model.predictor.F0, model.predictor.N,
+                  model.predictor.F0_proj, model.predictor.N_proj, model.predictor.shared):
+            for p in m.parameters():
+                p.requires_grad = True
+        for name, p in model.decoder.named_parameters():
+            if ".fc." in name or ".norm." in name or "norm1." in name or "norm2." in name:
+                p.requires_grad = True
 
     # --- learnable style --------------------------------------------------------
     voices = np.load(f"{args.weights}/voices.npz")
